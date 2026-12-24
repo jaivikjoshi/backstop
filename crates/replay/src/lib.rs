@@ -68,6 +68,8 @@ pub struct Outcome {
     pub commands: u64,
     pub hash: u64,
     pub stats: Stats,
+    /// Every command, if `Replay::log` was set.
+    pub log: Vec<Command>,
 }
 
 pub struct Replay<'a> {
@@ -83,6 +85,8 @@ pub struct Replay<'a> {
     liquidated_at: Vec<u32>,
     deleveraged_at: Vec<u32>,
     commands: u64,
+    /// Set before `run` to keep a copy of every command, for benchmarks.
+    pub log: Option<Vec<Command>>,
 }
 
 fn s(side: Side) -> usize {
@@ -123,6 +127,7 @@ impl<'a> Replay<'a> {
             liquidated_at: vec![NEVER; n],
             deleveraged_at: vec![NEVER; n],
             commands: 0,
+            log: None,
         };
         r.open_positions(&traders(tape));
         r
@@ -130,6 +135,9 @@ impl<'a> Replay<'a> {
 
     fn send(&mut self, c: Command) {
         self.commands += 1;
+        if let Some(log) = &mut self.log {
+            log.push(c);
+        }
         self.engine.apply(c);
     }
     fn trade(&mut self, acct: AcctId, side: Side, price: Price, qty: i64, tif: Tif) {
@@ -268,12 +276,13 @@ impl<'a> Replay<'a> {
             lots: everyone.iter().map(|a| self.engine.pos(*a) as i32).collect(),
             leverage: everyone.iter().map(|a| {
                 let v = self.engine.pos(*a).abs() * self.engine.mark() as i64 * self.engine.config().tick_value;
-                (v / self.engine.equity(*a).max(1)) as u32
+                let e = self.engine.equity(*a).max(1);
+                ((v + e / 2) / e) as u32
             }).collect(),
             liq_price: everyone.iter().map(|a| self.engine.liquidation_price(*a).unwrap_or(0)).collect(),
             liquidated_at: vec![], deleveraged_at: vec![],
             equity_start: everyone.iter().map(|a| usd(self.engine.equity(*a))).collect(),
-            equity_end: vec![], commands: 0, hash: 0, stats: Stats::default(),
+            equity_end: vec![], commands: 0, hash: 0, stats: Stats::default(), log: vec![],
         };
         let mut depth = 0;
         for (n, step) in self.tape.steps.iter().enumerate() {
@@ -316,6 +325,7 @@ impl<'a> Replay<'a> {
         out.commands = self.commands;
         out.hash = self.engine.state_hash();
         out.stats = *self.engine.stats();
+        out.log = self.log.unwrap_or_default();
         out
     }
 }

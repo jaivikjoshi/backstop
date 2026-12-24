@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Backstop: replay the October 10 crash under your own rules</title>
+  <meta name="description" content="The real trades of October 10, 2025, run through a working futures exchange. Change the rules and see who gets closed out.">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='16' fill='%2314181C'/%3E%3Ccircle cx='16' cy='16' r='14' fill='%23F9C80E'/%3E%3Cpath d='M16 16h14a14 14 0 0 1-14 14zM16 16H2A14 14 0 0 1 16 2z' fill='%2314181C'/%3E%3C/svg%3E">
+</head>
+<body>
+  <header class="top">
+    <p class="name"><svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="15" fill="#fff" stroke="#14181C" stroke-width="2"/><path d="M16 16h15a15 15 0 0 1-15 15zM16 16H1A15 15 0 0 1 16 1z" fill="#14181C"/></svg>Backstop</p>
+    <fieldset class="switch" id="market"><legend class="sr">Market</legend>
+      <label><input type="radio" name="market" value="btc"><span>Bitcoin</span></label>
+      <label><input type="radio" name="market" value="eth"><span>Ether</span></label>
+    </fieldset>
+  </header>
+
+  <main>
+    <section class="intro">
+      <h1>Replay the October 10 crash under your own rules</h1>
+      <p>On October 10, 2025, exchanges force-closed over $19 billion of borrowed crypto bets in about a day. This is the hour it broke: every real trade, run through a working exchange at 1/100 of Binance's size.</p>
+    </section>
+
+    <section class="stage" aria-label="The replay">
+      <div class="readout">
+        <p class="time"><span id="clock">20:45:00</span> UTC</p>
+        <p><b id="price">$0</b> <span id="fall"></span></p>
+        <p class="counts"><b id="closed">0</b> closed out</p>
+        <p class="counts"><b id="forced">0</b> winners force-closed</p>
+      </div>
+      <div class="chart"><canvas id="chart" aria-hidden="true"></canvas></div>
+      <div class="crowd">
+        <p class="crowd-name"><span id="shorts"></span><span>Closed out at</span></p>
+        <div class="dots" id="dots">
+          <canvas id="field" role="img" aria-label="One dot per trader, ranked by the price that closes them out"></canvas>
+          <canvas id="over" aria-hidden="true"></canvas>
+          <p class="between" id="between" aria-hidden="true"></p>
+          <div class="tip" id="dot-tip" hidden></div>
+        </div>
+        <p class="crowd-name"><span id="longs"></span></p>
+      </div>
+      <div class="transport">
+        <button id="play" type="button">Play</button>
+        <input id="scrub" type="range" min="0" max="3599" value="0" step="1" aria-label="Time">
+        <ul class="key on-yellow" aria-label="What the dots mean">
+          <li><i class="long"></i>Long</li><li><i class="short"></i>Short</li><li><i class="closing"></i>Being closed out</li><li><i class="gone"></i>Closed out</li><li><i class="winners"></i>Winner, force-closed</li>
+        </ul>
+      </div>
+      <p class="trouble" id="trouble" role="alert" hidden></p>
+    </section>
+
+    <section class="outcome" aria-label="What happened">
+      <p class="finding" id="finding" aria-live="polite"></p>
+      <p class="yours" id="yours" aria-live="polite" hidden></p>
+    </section>
+
+    <div class="under">
+      <form class="rules" id="rules" onsubmit="return false">
+        <h2>Your rules</h2>
+        <div class="presets" id="presets" role="group" aria-label="Ready-made rules"></div>
+
+        <div class="control">
+          <label for="cap">Most leverage allowed</label><output for="cap" id="cap-out"></output>
+          <input id="cap" type="range" min="0" max="5" step="1">
+          <p>At 10x, a trader puts up $10 for every $100 they hold.</p>
+        </div>
+        <div class="control">
+          <label for="fund">Insurance fund</label><output for="fund" id="fund-out"></output>
+          <input id="fund" type="range" min="0" max="5" step="1">
+          <p>Pays when a closed-out trader owes more than they had.</p>
+        </div>
+        <div class="control">
+          <label for="liquidity">Orders in the market</label><output for="liquidity" id="liquidity-out"></output>
+          <input id="liquidity" type="range" min="0" max="5" step="1">
+          <p>How much was there to trade against, compared with Binance that hour.</p>
+        </div>
+        <fieldset class="control choice">
+          <legend>When losses outrun the fund</legend>
+          <label><input type="radio" name="loss" value="adl">Close winners' positions</label>
+          <label><input type="radio" name="loss" value="haircut">Trim winners' profits</label>
+        </fieldset>
+
+        <h2>Put yourself in</h2>
+        <fieldset class="switch" id="side"><legend class="sr">Your position</legend>
+          <label><input type="radio" name="side" value="none"><span>Just watch</span></label>
+          <label><input type="radio" name="side" value="long"><span>Long</span></label>
+          <label><input type="radio" name="side" value="short"><span>Short</span></label>
+        </fieldset>
+        <div id="your-position" hidden>
+          <div class="control">
+            <label for="lev">Your leverage</label><output for="lev" id="lev-out"></output>
+            <input id="lev" type="range" min="1" max="125" step="1">
+          </div>
+          <div class="control">
+            <label for="margin">Your margin</label>
+            <span class="money"><span aria-hidden="true">$</span><input id="margin" type="number" inputmode="numeric" min="10" max="100000" step="10"></span>
+          </div>
+        </div>
+      </form>
+
+      <section class="results" aria-labelledby="results-title">
+        <h2 id="results-title">Against the default rules</h2>
+        <div id="table"></div>
+        <h3>Who took over the closed positions</h3>
+        <div id="bars"></div>
+        <h3>The insurance fund through the hour</h3>
+        <div class="fund-chart" id="fund-chart"><div id="fund-svg"></div><div class="tip" id="fund-tip" hidden></div></div>
+        <p class="proof" id="proof"></p>
+      </section>
+    </div>
+
+    <section class="honest">
+      <h2>What's real here, and what isn't</h2>
+      <div class="columns">
+        <div>
+          <h3>Real, from Binance's public files</h3>
+          <ul>
+            <li>Every trade from 20:45 to 21:45 UTC, grouped into quarter seconds.</li>
+            <li>The size of all open positions, and how many accounts were long or short.</li>
+            <li>How many sell orders were waiting near the price, about every 30 seconds.</li>
+          </ul>
+        </div>
+        <div>
+          <h3>Modelled, because nobody publishes it</h3>
+          <ul>
+            <li>The 10,000 traders: their sizes, leverage and entry prices. <span id="fit"></span></li>
+            <li>Buy orders. Binance's file was wrong on that side all evening, so they mirror the sell orders.</li>
+            <li>How fast orders come back after being hit: five seconds.</li>
+          </ul>
+        </div>
+        <div>
+          <h3>What it can't tell you</h3>
+          <ul>
+            <li>Whether your rules would have stopped the crash. The price follows history whatever you choose. Only this exchange's traders, orders and fund react.</li>
+            <li>What any one real trader did.</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+  </main>
+  <footer><p>Play money only. Backstop holds no funds, places no trades and isn't connected to any exchange.</p></footer>
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>
