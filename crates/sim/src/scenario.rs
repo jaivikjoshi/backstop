@@ -197,7 +197,7 @@ pub fn run(seed: u64, steps: usize) -> Result<Tally, (Failure, Config, Vec<Comma
             if cmds.len() < synced {
                 return fail(format!("lost synced commands: {synced} written, {} recovered", cmds.len()));
             }
-            if cmds != done[..cmds.len()] {
+            if done.get(..cmds.len()) != Some(&cmds[..]) {
                 return fail("recovered a command that was never issued".into());
             }
             engine = Engine::new(cfg.clone());

@@ -1,0 +1,42 @@
+#!/usr/bin/env python3
+"""Plants 16 known bugs, one at a time, and confirms the simulator catches every one.
+
+A simulator that always says PASS is worthless, so this is what makes its PASS mean something.
+Spoiler: the first ten are the practice bugs. This prints only their numbers.
+"""
+import importlib.machinery, importlib.util, sys, tempfile, time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.dont_write_bytecode = True
+loader = importlib.machinery.SourceFileLoader("bug", str(ROOT / "practice/bug"))
+bug = importlib.util.module_from_spec(importlib.util.spec_from_loader("bug", loader))
+loader.exec_module(bug)
+
+
+def one(job):
+    n, b, home = job
+    where = Path(home) / str(n)
+    bug.copy_source(where)
+    if b:
+        bug.plant(where, b)
+    tests = bug.run("cargo test -q -p backstop-core", where).returncode
+    built = bug.run("cargo build -q --profile sim -p backstop-sim", where)
+    if built.returncode:
+        return n, b, None, built.stderr[-300:]
+    sim = bug.run("./target/sim/backstop-sim --seconds 10 --threads 2", where)
+    return n, b, tests != 0, sim.returncode != 0
+
+
+with tempfile.TemporaryDirectory() as home, ThreadPoolExecutor(5) as pool:
+    began = time.time()
+    planted = bug.BUGS + bug.sealed["extra"]
+    bad = 0
+    for n, b, tests, sim in pool.map(one, [(i, b, home) for i, b in enumerate([None] + planted)]):
+        good = sim is (b is not None)
+        bad += not good
+        name = f"planted bug {n}" if b else "no bug"
+        print(f"{'ok  ' if good else 'BAD '} {name:15} unit tests: {'caught' if tests else 'passed':8} simulator: {'caught' if sim is True else 'passed' if sim is False else sim}")
+    print(f"\n{'All as expected' if not bad else f'{bad} WRONG'}, in {time.time() - began:.0f} s.")
+    sys.exit(bad > 0)

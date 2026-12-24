@@ -1,0 +1,103 @@
+#!/usr/bin/env python3
+"""Ten planted bugs to hunt.
+
+  ./practice/bug list        what's here
+  ./practice/bug start 3     make a broken copy of the engine and read the bug report
+  ./practice/bug hint 3      a nudge (ask again for a second one)
+  ./practice/bug check 3     run the tests and the simulator on your fix
+  ./practice/bug answer 3    give up and read what it was
+
+bugs.sealed holds the answers. It's only scrambled, so don't decode it.
+"""
+import base64, json, os, shutil, subprocess, sys, time, zlib
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent
+WORK = Path(os.environ.get("BACKSTOP_WORK", HERE / "work"))
+sealed = json.loads(zlib.decompress(base64.b64decode((HERE / "bugs.sealed").read_text())))
+BUGS = sealed["bugs"]
+ENV = dict(os.environ, PATH=f"{Path.home()}/.cargo/bin:{os.environ['PATH']}")
+
+
+def copy_source(to):
+    to.mkdir(parents=True, exist_ok=True)
+    for f in ("Cargo.toml", "Cargo.lock"):
+        shutil.copy(ROOT / f, to)
+    shutil.copytree(ROOT / "crates", to / "crates", dirs_exist_ok=True)
+
+
+def plant(to, bug):
+    path = to / "crates/core/src" / bug["file"]
+    text = path.read_text()
+    for old, new in bug["edits"]:
+        if text.count(old) != 1:
+            sys.exit(f"This bug no longer fits {bug['file']}: the code around it has changed.")
+        text = text.replace(old, new)
+    path.write_text(text)
+
+
+def run(cmd, where):
+    return subprocess.run(cmd, shell=True, cwd=where, env=ENV, capture_output=True, text=True)
+
+
+def passes(where, seconds=15):
+    """The unit tests, then the simulator. Returns (ok, what went wrong)."""
+    t = run("cargo test -q -p backstop-core", where)
+    if t.returncode:
+        return False, (t.stdout + t.stderr)[-2500:]
+    b = run("cargo build -q --profile sim -p backstop-sim", where)
+    if b.returncode:
+        return False, b.stderr[-2500:]
+    s = run(f"./target/sim/backstop-sim --seconds {seconds} --threads 4", where)
+    return s.returncode == 0, (s.stdout + s.stderr)[-2500:]
+
+
+def main():
+    args = sys.argv[1:]
+    if not args or args[0] not in ("list", "start", "hint", "check", "answer") or (args[0] != "list" and len(args) != 2):
+        sys.exit(__doc__)
+    if args[0] == "list":
+        for n, b in enumerate(BUGS, 1):
+            print(f"{n:>3}  {b['title']}{'  (started)' if (WORK / f'{n:02}').exists() else ''}")
+        return
+    if not args[1].isdigit() or not 1 <= int(args[1]) <= len(BUGS):
+        sys.exit(f"Pick a bug from 1 to {len(BUGS)}.")
+    n = int(args[1])
+    bug, dir_ = BUGS[n - 1], WORK / f"{n:02}"
+    notes = dir_ / ".practice.json"
+    if args[0] == "start":
+        if dir_.exists():
+            sys.exit(f"You've already started this one, in {dir_}.\nDelete that folder to begin again. Your changes there will be lost.")
+        copy_source(dir_)
+        plant(dir_, bug)
+        notes.write_text(json.dumps({"started": time.time(), "hints": 0}))
+        print(f"Bug {n}: {bug['title']}\n\n{bug['report']}\n\nThe broken copy is in {dir_}. The bug is somewhere in crates/core/src.")
+        print(f"The simulator can reproduce it. From that folder:\n\n  cargo run -q --profile sim -p backstop-sim -- --seed {bug['seed']}\n\nWhen you think it's fixed: ./practice/bug check {n}")
+        return
+    if args[0] == "answer":
+        print(f"{bug['answer']}\n\n{bug['lesson']}")
+        return
+    if not dir_.exists():
+        sys.exit(f"Start it first: ./practice/bug start {n}")
+    state = json.loads(notes.read_text())
+    if args[0] == "hint":
+        k = min(state["hints"], len(bug["hints"]) - 1)
+        print(bug["hints"][k])
+        state["hints"] += 1
+        notes.write_text(json.dumps(state))
+        return
+    # Use the original tests and simulator, so only a fix to the engine counts.
+    shutil.copytree(ROOT / "crates/core/tests", dir_ / "crates/core/tests", dirs_exist_ok=True)
+    shutil.copytree(ROOT / "crates/sim", dir_ / "crates/sim", dirs_exist_ok=True)
+    print("Running the tests, then 15 seconds of the simulator...")
+    ok, why = passes(dir_)
+    if not ok:
+        print(why)
+        sys.exit("\nNot fixed yet.")
+    mins = (time.time() - state["started"]) / 60
+    print(f"\nFixed. That took {mins:.0f} minutes and {state['hints']} hints.\n\n{bug['answer']}\n\n{bug['lesson']}")
+
+
+if __name__ == "__main__":
+    main()

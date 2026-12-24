@@ -26,6 +26,24 @@ impl Disk {
                 self.cache[i] ^= 1 << rng.below(8);
             }
         }
+        if rng.chance(1, 8) {
+            // An intact record from earlier in the log, written again where it doesn't belong.
+            let all = [&self.synced[..], &self.cache[..]].concat();
+            let mut starts = Vec::new();
+            let mut at = 0;
+            while let Some(len) = all.get(at..at + 4) {
+                let end = at + 16 + u32::from_le_bytes(len.try_into().unwrap()) as usize;
+                if end > self.synced.len() {
+                    break;
+                }
+                starts.push(at..end);
+                at = end;
+            }
+            if !starts.is_empty() {
+                let old = starts[rng.below(starts.len() as u64) as usize].clone();
+                self.cache.extend_from_slice(&all[old]);
+            }
+        }
         if rng.chance(1, 4) {
             self.cache.extend((0..rng.range(1, 40)).map(|_| rng.next() as u8));
         }
