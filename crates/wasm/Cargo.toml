@@ -11,4 +11,5 @@ workspace = true
 crate-type = ["cdylib"]
 
 [dependencies]
+backstop-core = { path = "../core" }
 backstop-replay = { path = "../replay" }

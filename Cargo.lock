@@ -32,5 +32,6 @@ dependencies = [
 name = "backstop-wasm"
 version = "0.1.0"
 dependencies = [
+ "backstop-core",
  "backstop-replay",
 ]
