@@ -1,0 +1,27 @@
+[workspace]
+resolver = "2"
+members = ["crates/core", "crates/sim", "crates/replay", "crates/cli", "crates/wasm"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[workspace.lints.clippy]
+all = "warn"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+debug = 1
+
+# Optimised, but with overflow checks and debug assertions on: what the simulator runs under.
+[profile.sim]
+inherits = "release"
+overflow-checks = true
+debug-assertions = true
+lto = "thin"
+codegen-units = 16
+panic = "unwind"

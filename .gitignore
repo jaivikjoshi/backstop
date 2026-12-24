@@ -1,0 +1,6 @@
+target/
+data/raw/
+node_modules/
+dist/
+runs/
+.DS_Store
