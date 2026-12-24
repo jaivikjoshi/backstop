@@ -1,0 +1,73 @@
+#!/usr/bin/env python3
+"""Runs the simulator for hours without getting in the way.
+
+  ./scripts/overnight              8 hours
+  ./scripts/overnight --hours 2
+
+It uses 6 threads at low priority, in ten-minute chunks. If the Mac is unplugged and under 40% battery it
+waits for power. Every fourth chunk uses histories five times as long. It stops at the first failure, with
+the failing seed and the shortest commands that reproduce it in the log. Everything goes to runs/.
+"""
+import argparse, re, subprocess, sys, time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+SIM = ROOT / "target/sim/backstop-sim"
+COUNTS = ("runs", "commands", "fills", "liquidations", "adl", "crashes")
+
+
+def low_battery():
+    said = subprocess.run(["pmset", "-g", "batt"], capture_output=True, text=True).stdout
+    level = re.search(r"(\d+)%", said)
+    return "Battery Power" in said and level is not None and int(level[1]) < 40
+
+
+ask = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+ask.add_argument("--hours", type=float, default=8)
+ask.add_argument("--chunk", type=int, default=600, help="seconds per chunk")
+ask.add_argument("--from", type=int, default=1, dest="first", help="first seed")
+args = ask.parse_args()
+
+if not SIM.exists():
+    sys.exit("Build it first: cargo build --profile sim -p backstop-sim")
+(ROOT / "runs").mkdir(exist_ok=True)
+log = (ROOT / f"runs/{time.strftime('%Y-%m-%d-%H%M')}.log").open("a", buffering=1)
+commit = subprocess.run(["git", "describe", "--always", "--dirty"], cwd=ROOT, capture_output=True, text=True).stdout.strip()
+
+
+def say(text):
+    print(text, flush=True)
+    log.write(text + "\n")
+
+
+say(f"{time.strftime('%H:%M')} commit {commit}, {args.hours:g} hours")
+end = time.time() + args.hours * 3600
+seeds = {2_000: args.first, 10_000: args.first}
+total = dict.fromkeys(COUNTS, 0)
+worked, chunk, waiting = 0.0, 0, False
+while (left := end - time.time()) > 1:
+    if low_battery():
+        if not waiting:
+            say(f"{time.strftime('%H:%M')} waiting for power")
+        waiting = True
+        time.sleep(min(60, left))
+        continue
+    waiting = False
+    chunk += 1
+    steps = 10_000 if chunk % 4 == 0 else 2_000
+    began = time.time()
+    cmd = ["nice", "-n", "15", str(SIM), "--threads", "6", "--steps", str(steps), "--from", str(seeds[steps]),
+           "--seconds", str(max(1, int(min(args.chunk, left))))]
+    out = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True)
+    worked += time.time() - began
+    last = [l for l in out.stdout.splitlines() if "runs" in l and "commands" in l]
+    for name in COUNTS:
+        total[name] += int(re.search(rf"\b{name} (\d+)", last[-1])[1]) if last else 0
+    passed = re.search(r"PASS seeds \d+\.\.(\d+)", out.stdout)
+    if out.returncode or not passed:
+        log.write(out.stdout + out.stderr)
+        say(f"{time.strftime('%H:%M')} FAILED at {steps} steps. Details in {log.name}")
+        sys.exit(1)
+    seeds[steps] = int(passed[1])
+    log.write(f"{time.strftime('%H:%M')} chunk {chunk} ok, {steps} steps: {last[-1].strip()}\n")
+say(f"{time.strftime('%H:%M')} NO FAILURES in {worked / 3600:.1f} hours of running: " + ", ".join(f"{total[n]:,} {n}" for n in COUNTS))

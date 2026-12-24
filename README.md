@@ -55,6 +55,7 @@ The insurance fund ends the hour with $3.9M instead of $1.1M, because it collect
 |---|---|---|
 | Unit tests | `cargo test --release --workspace` | seconds |
 | Random crashes and faults | `cargo run --profile sim -p backstop-sim -- --seconds 60` | as long as you like |
+| The same, for hours, in the background | `./scripts/overnight` | 8 hours |
 | Does the simulator catch bugs? Plants 16, one at a time | `./scripts/test-the-tests` | about 1 minute |
 | Browser and native builds end in the same state | `node scripts/check-wasm.mjs` | seconds |
 | Is the stuck order in Binance's file real? | `./scripts/check-depth.py` | seconds |
