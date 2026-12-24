@@ -98,7 +98,7 @@ fn order_flow(n: usize) -> (Engine, Vec<Command>) {
                     break Command::Cancel { acct, id };
                 }
             },
-            0..90 => quote(&mut rng, Tif::PostOnly),
+            40..90 => quote(&mut rng, Tif::PostOnly),
             _ => quote(&mut rng, Tif::Ioc),
         };
         place(&mut e, &mut live, c);

@@ -21,7 +21,7 @@ pub unsafe extern "C" fn run(
     side: u32, leverage: u32, margin_usd: u32,
 ) -> *mut Outcome {
     let Some(tape) = Tape::parse(std::slice::from_raw_parts(tape, len)) else { return std::ptr::null_mut() };
-    let you = (side > 0).then(|| You {
+    let you = (side > 0).then_some(You {
         side: if side == 1 { Side::Bid } else { Side::Ask },
         leverage,
         margin_usd: margin_usd as i64,

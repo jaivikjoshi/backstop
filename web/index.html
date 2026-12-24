@@ -118,14 +118,13 @@
           <ul>
             <li>Every trade from 20:45 to 21:45 UTC, grouped into quarter seconds.</li>
             <li>The size of all open positions, and how many accounts were long or short.</li>
-            <li>How many sell orders were waiting near the price, about every 30 seconds.</li>
           </ul>
         </div>
         <div>
-          <h3>Modelled, because nobody publishes it</h3>
+          <h3>Modelled or worked out</h3>
           <ul>
-            <li>The 10,000 traders: their sizes, leverage and entry prices. <span id="fit"></span></li>
-            <li>Buy orders. Binance's file was wrong on that side all evening, so they mirror the sell orders.</li>
+            <li>The 10,000 traders: their sizes, leverage and entry prices. No exchange publishes those. <span id="fit"></span></li>
+            <li>How many orders were waiting. Binance's file has a stuck order in it that throws off both sides. The sell side here is corrected for that, and the buy side is a mirror of it.</li>
             <li>How fast orders come back after being hit: five seconds.</li>
           </ul>
         </div>

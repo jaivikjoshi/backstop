@@ -63,7 +63,7 @@ impl Tape {
     }
 
     pub fn parse(bytes: &[u8]) -> Option<Tape> {
-        let mut it = bytes.chunks_exact(4).map(|c| u32::from_le_bytes(c.try_into().unwrap()));
+        let mut it = bytes.as_chunks::<4>().0.iter().map(|c| u32::from_le_bytes(*c));
         let mut n = || it.next();
         if n()? != MAGIC {
             return None;

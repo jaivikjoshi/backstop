@@ -12,10 +12,19 @@ const FROM_MS: u64 = DAY_MS + (20 * 60 + 45) * 60_000;
 const MINUTES: u64 = 60;
 const STEP_MS: u64 = 250;
 
+#[allow(clippy::zombie_processes)] // waited for below, once its output runs out
 fn rows(symbol: &str, kind: &str) -> impl Iterator<Item = String> {
     let path = format!("data/raw/{symbol}-{kind}-{DAY}.zip");
-    let child = Command::new("unzip").args(["-p", &path]).stdout(Stdio::piped()).spawn().expect("unzip");
-    BufReader::with_capacity(1 << 20, child.stdout.unwrap()).lines().map(|l| l.unwrap()).skip(1)
+    let mut child = Command::new("unzip").args(["-p", &path]).stdout(Stdio::piped()).spawn().expect("unzip");
+    let mut lines = BufReader::with_capacity(1 << 20, child.stdout.take().unwrap()).lines().map(|l| l.unwrap()).skip(1);
+    std::iter::from_fn(move || {
+        let line = lines.next();
+        if line.is_none() {
+            // A truncated or missing file must not pass for a quiet day.
+            assert!(child.wait().unwrap().success(), "couldn't read {path}");
+        }
+        line
+    })
 }
 
 /// "121579.4" with scale 10 becomes 1215794, exactly. Extra decimals must be zeros.
@@ -45,7 +54,7 @@ pub fn run() {
 ///
 /// The file gives asks within 1..5% of the midpoint. From mid-afternoon a ghost bid (BTC 121,363)
 /// sat above the real market, so that midpoint was halfway to the ghost and "within 1%" reached
-/// 3% to 11% above the real price. The band edges are therefore known prices, and the average price
+/// 3% to 11% above the real price. scripts/check-depth.py tests this explanation. The band edges are therefore known prices, and the average price
 /// inside the first band says how its size is spread. We fit `size within x = q * (x / edge)^a`,
 /// whose average distance is `edge * a / (a + 1)`, and read off the true distances.
 fn decode(ghost: f64, price: f64, asks: &[(f64, f64); 5]) -> Depth {
