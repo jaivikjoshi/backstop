@@ -209,3 +209,30 @@ fn fund_selling_at_a_loss_is_still_covered() {
     assert_eq!(e.equity(FUND), 0);
     e.check().unwrap();
 }
+
+/// Found by the simulator (seed 14345129): the deleveraging list was made once per pass, so it missed
+/// a trader whose resting order was filled by a liquidation later in the same pass.
+#[test]
+fn position_opened_during_the_pass_can_be_deleveraged() {
+    let cfg = Config { maint_bps: 50, fund_bps: 0, ..Config::default() };
+    let mut e = setup(cfg, 200, &[3_000, 20_000, 2_000, 1_000_000, 1_000_000]);
+    // The fund ends up long 1 BTC, taken from account 1.
+    open(&mut e, 1, 3, 1_000_000, 1_000);
+    e.apply(Command::Mark { index: 973_000 });
+    assert_eq!(e.pos(FUND), 1_000);
+    // Two thin shorts, and an order that only the second one's liquidation can reach.
+    open(&mut e, 5, 2, 973_000, 10_000);
+    e.apply(Command::Withdraw { acct: 3, amount: 2_000 * USD });
+    e.apply(Command::Mark { index: 987_000 });
+    place(&mut e, 4, Ask, 990_000, 1_000, Gtc);
+    assert_eq!((e.pos(2), e.pos(3), e.pos(4)), (-10_000, -1_000, 0));
+
+    // Account 2 can't pay its funding, which puts the fund in debt. Closing 2 makes the list, then
+    // closing 3 leaves account 4 as the only short.
+    e.apply(Command::Funding { rate_ppm: -10_000 });
+    assert!(e.events.iter().any(|v| matches!(v, Event::Fill { maker: 4, taker: 3, qty: 1_000, .. })));
+    assert_eq!((e.pos(FUND), e.pos(4)), (0, 0), "account 4 covers the fund");
+    assert_eq!(e.equity(FUND), 0);
+    assert_eq!(e.stats().worst_bad_debt, 0);
+    e.check().unwrap();
+}

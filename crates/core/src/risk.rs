@@ -9,7 +9,7 @@ use crate::types::*;
 
 impl Engine {
     pub(crate) fn risk_pass(&mut self) {
-        // Ranked once per pass, on first use. Marks don't move inside a pass.
+        // Ranked once per pass, on first use. Marks don't move inside a pass, but positions can.
         let mut queue: Option<AdlQueue> = None;
         self.settle(&mut queue);
         // Selling inventory can lose money, so the fund has to be settled again afterwards.
@@ -114,6 +114,7 @@ impl Engine {
     fn deleverage(&mut self, loser: AcctId, price: Price, queue: &mut Option<AdlQueue>) {
         let side = closing_side(self.pos[loser as usize]);
         let queue = queue.get_or_insert_with(|| AdlQueue::rank(self));
+        queue.add_newcomers(self);
         let list = if side == Side::Ask { &mut queue.shorts } else { &mut queue.longs };
         let mut k = 0;
         while self.pos[loser as usize] != 0 && k < list.len() {
@@ -212,6 +213,8 @@ fn closing_side(pos: Qty) -> Side {
 struct AdlQueue {
     longs: Vec<AcctId>,
     shorts: Vec<AcctId>,
+    /// How many of this command's events the lists already account for.
+    seen: usize,
 }
 
 impl AdlQueue {
@@ -232,6 +235,21 @@ impl AdlQueue {
             v.sort_unstable_by_key(|(s, a)| (std::cmp::Reverse(*s), *a));
             v.into_iter().map(|(_, a)| a).collect()
         };
-        AdlQueue { longs: side(1), shorts: side(-1) }
+        AdlQueue { longs: side(1), shorts: side(-1), seen: e.events.len() }
+    }
+
+    /// A liquidation can fill a resting order and open a position after the ranking was made. Its
+    /// owner joins the back. Being listed twice is harmless: closed positions are skipped.
+    fn add_newcomers(&mut self, e: &Engine) {
+        for ev in &e.events[self.seen..] {
+            if let Event::Fill { maker, .. } = *ev {
+                match e.pos[maker as usize].signum() {
+                    1 => self.longs.push(maker),
+                    -1 => self.shorts.push(maker),
+                    _ => {}
+                }
+            }
+        }
+        self.seen = e.events.len();
     }
 }
