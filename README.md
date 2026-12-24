@@ -9,7 +9,7 @@ rules, such as the leverage cap or the insurance fund, and see who gets closed o
 ![The replay page at the bottom of the crash, with no insurance fund and few orders to trade against](docs/img/page.png)
 
 - **Engine:** Rust, one thread, whole numbers only, no outside libraries.
-- **Page:** the same engine compiled to a 74 KB WebAssembly file. The full hour, about 750,000 commands, reruns
+- **Page:** the same engine compiled to a 75 KB WebAssembly file. The full hour, about 750,000 commands, reruns
   in 0.1 to 0.6 seconds.
 - **Simulator:** random markets, price gaps, power cuts and disk faults, checked after every command by a
   second exchange that shares no accounting code with the first.
@@ -215,14 +215,21 @@ flowchart LR
   C -->|no| X
 ```
 
-It found a real bug while the engine was being built: the insurance fund could lose money just after the step
-that checked it was solvent. It cut the failing run down to the eight commands that caused it.
+It has found two real bugs so far:
+
+- **While the engine was being built:** the insurance fund could lose money just after the step that checked it
+  was solvent. The simulator cut the failing run down to the eight commands that caused it.
+- **After billions of clean commands:** the list of traders to deleverage was made once per price or funding
+  update. A liquidation later in the same update could fill someone's resting order and give them a new
+  position, but they weren't on the list, so the fund was left with a debt that trader could have covered.
 
 **Testing the test.** A simulator that always passes proves little, so 16 bugs were planted in the engine, one
 at a time. The first version caught 8. The misses showed what the second ledger wasn't checking (margin,
 funding, entry prices, hand-over prices). It now catches all 16.
 
-On December 23, 2026 it ran 5.7 billion commands and 65 million power cuts without a failure.
+A run of 5.7 billion commands and 65 million power cuts passed on December 23, 2026. The second bug turned up
+the next night, 9.1 billion commands into a longer run. Both bugs now have their own unit test, and the fixed
+engine has since passed 17.2 billion new commands and 194 million power cuts.
 
 | Check | Command | Takes |
 |---|---|---|
