@@ -6,6 +6,8 @@
 //! sim --seed 1234          rerun one seed and shrink it if it fails
 //! ```
 
+#![allow(clippy::result_large_err)]
+
 mod disk;
 mod scenario;
 mod shadow;

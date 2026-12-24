@@ -21,12 +21,14 @@ impl Engine {
     /// Liquidates and covers losses until every trader and the fund are where the rules want them.
     fn settle(&mut self, queue: &mut Option<AdlQueue>) {
         loop {
+            self.refresh_safe_ranges();
             let mut quiet = true;
-            for a in 1..self.cfg.accounts {
-                if self.pos[a as usize] != 0 && self.equity(a) < self.maintenance(a) {
-                    quiet = false;
-                    self.liquidate(a, queue);
-                }
+            let mut from = 1;
+            while let Some(a) = self.next_unsafe(from) {
+                quiet = false;
+                self.liquidate(a, queue);
+                self.refresh_safe_ranges();
+                from = a + 1;
             }
             if !self.settle_fund(queue) && quiet {
                 return;
@@ -48,8 +50,8 @@ impl Engine {
         if left == 0 {
             let fee = ppm(self.value(size, self.mark), self.cfg.liq_fee_ppm).min(self.cash[i]).max(0);
             if fee > 0 {
-                self.cash[i] -= fee;
-                self.cash[FUND as usize] += fee;
+                self.credit(a, -fee);
+                self.credit(FUND, fee);
                 self.events.push(Event::LiqFee { acct: a, amount: fee });
             }
             return;
@@ -180,10 +182,10 @@ impl Engine {
             seen += g;
             let cut = need * seen / total - paid;
             paid += cut;
-            self.cash[a as usize] -= cut as i64;
+            self.credit(a, -(cut as i64));
             self.events.push(Event::Haircut { acct: a, amount: cut as i64 });
         }
-        self.cash[FUND as usize] += paid as i64;
+        self.credit(FUND, paid as i64);
         self.stats.haircut_paid += paid as i64;
         true
     }

@@ -18,6 +18,13 @@ pub struct Engine {
     /// Lots resting on each side, per account.
     open_bid: Vec<Qty>,
     open_ask: Vec<Qty>,
+    /// The account is under maintenance exactly when `mark < safe_lo || mark > safe_hi`. Caching this
+    /// turns the risk scan into two integer compares per account.
+    safe_lo: Vec<Price>,
+    safe_hi: Vec<Price>,
+    /// Accounts whose cash or position changed since their safe range was worked out.
+    stale: Vec<AcctId>,
+    is_stale: Vec<bool>,
     pub(crate) index: Price,
     pub(crate) mark: Price,
     fees: Cash,
@@ -46,6 +53,10 @@ impl Engine {
             basis: vec![0; n],
             open_bid: vec![0; n],
             open_ask: vec![0; n],
+            safe_lo: vec![0; n],
+            safe_hi: vec![Price::MAX; n],
+            stale: Vec::new(),
+            is_stale: vec![false; n],
             index: 0,
             mark: 0,
             fees: 0,
@@ -100,6 +111,62 @@ impl Engine {
         ((notional * bps as i128 + 9_999) / 10_000) as i64
     }
 
+    /// Every change to an account's cash goes through here, so its safe range can't go out of date.
+    pub(crate) fn credit(&mut self, a: AcctId, amount: Cash) {
+        self.cash[a as usize] += amount;
+        if !self.is_stale[a as usize] {
+            self.is_stale[a as usize] = true;
+            self.stale.push(a);
+        }
+    }
+
+    /// The marks at which this account is at or above maintenance.
+    ///
+    /// Long: `cash + n*m >= n*m*b` gives `m >= -cash / (n * (1 - b))`. Short: `m <= cash / (n * (1 + b))`.
+    fn safe_range(&self, a: AcctId) -> (Price, Price) {
+        let i = a as usize;
+        let n = self.pos[i] as i128 * self.cfg.tick_value as i128;
+        let cash = self.cash[i] as i128 * 10_000;
+        let b = self.cfg.maint_bps as i128;
+        let clamp = |p: i128| p.clamp(0, Price::MAX as i128) as Price;
+        match n.signum() {
+            1 => (clamp(-(cash.div_euclid(n * (10_000 - b)))), Price::MAX),
+            -1 => (0, if cash < 0 { 0 } else { clamp(cash / (-n * (10_000 + b))) }),
+            _ => (0, Price::MAX),
+        }
+    }
+
+    pub(crate) fn refresh_safe_ranges(&mut self) {
+        while let Some(a) = self.stale.pop() {
+            self.is_stale[a as usize] = false;
+            (self.safe_lo[a as usize], self.safe_hi[a as usize]) = self.safe_range(a);
+        }
+    }
+
+    /// The first trader at or after `from` who is under maintenance. Ranges must be fresh.
+    pub(crate) fn next_unsafe(&self, from: AcctId) -> Option<AcctId> {
+        let (lo, hi, m) = (&self.safe_lo[from as usize..], &self.safe_hi[from as usize..], self.mark);
+        // Whole blocks first: this inner loop has no branches, so the compiler vectorises it.
+        const BLOCK: usize = 64;
+        for (k, (l, h)) in lo.chunks(BLOCK).zip(hi.chunks(BLOCK)).enumerate() {
+            let hit = l.iter().zip(h).fold(false, |x, (l, h)| x | (m < *l) | (m > *h));
+            if hit {
+                let j = l.iter().zip(h).position(|(l, h)| m < *l || m > *h).unwrap();
+                return Some(from + (k * BLOCK + j) as u32);
+            }
+        }
+        None
+    }
+
+    /// The mark at which this account would be liquidated, if there is one.
+    pub fn liquidation_price(&self, a: AcctId) -> Option<Price> {
+        match (self.pos[a as usize].signum(), self.safe_range(a)) {
+            (1, (lo, _)) if lo > 0 => Some(lo - 1),
+            (-1, (_, hi)) if hi < Price::MAX => Some(hi + 1),
+            _ => None,
+        }
+    }
+
     pub fn apply(&mut self, cmd: Command) {
         self.events.clear();
         if let Err(why) = self.run(cmd) {
@@ -114,7 +181,7 @@ impl Engine {
                 if !(1..=MAX_CASH).contains(&amount) || self.net_deposits + amount > MAX_CASH {
                     return Err(Reject::BadAmount);
                 }
-                self.cash[acct as usize] += amount;
+                self.credit(acct, amount);
                 self.net_deposits += amount;
             }
             Command::Withdraw { acct, amount } => {
@@ -125,7 +192,7 @@ impl Engine {
                 if self.equity(acct) - amount < self.margin(self.exposure(acct, 0, 0), self.cfg.initial_bps) {
                     return Err(Reject::Margin);
                 }
-                self.cash[acct as usize] -= amount;
+                self.credit(acct, -amount);
                 self.net_deposits -= amount;
             }
             Command::Place { acct, side, price, qty, tif, reduce_only } => {
@@ -281,8 +348,8 @@ impl Engine {
             *self.open_mut(o.owner, o.side) -= n;
             self.trade(taker, side, n, price);
             self.trade(o.owner, side.opposite(), n, price);
-            self.cash[taker as usize] -= taker_fee;
-            self.cash[o.owner as usize] -= maker_fee;
+            self.credit(taker, -taker_fee);
+            self.credit(o.owner, -maker_fee);
             self.fees += taker_fee + maker_fee;
             self.stats.fills += 1;
             self.stats.volume += n;
@@ -319,7 +386,7 @@ impl Engine {
             self.value(new, price)
         };
         self.pos[i] = new;
-        self.cash[i] -= self.value(delta, price);
+        self.credit(a, -self.value(delta, price));
     }
 
     fn pay_funding(&mut self, rate_ppm: i128) {
@@ -332,11 +399,11 @@ impl Engine {
             // Payers round up, receivers round down, so the fund never pays for rounding.
             let mut pay = -((-owed).div_euclid(1_000_000)) as i64;
             pay = pay.min(self.equity(i as u32).max(0));
-            self.cash[i] -= pay;
+            self.credit(i as u32, -pay);
             collected += pay;
             self.events.push(Event::FundingPaid { acct: i as u32, amount: pay });
         }
-        self.cash[FUND as usize] += collected;
+        self.credit(FUND, collected);
     }
 
     /// The outside index, optionally blended with the local book and clamped to a band around it.
@@ -402,6 +469,14 @@ impl Engine {
             return Err("open-order totals drifted from the book".into());
         }
         for a in 1..n as u32 {
+            let i = a as usize;
+            if !self.is_stale[i] && self.mark > 0 {
+                let cached = self.mark < self.safe_lo[i] || self.mark > self.safe_hi[i];
+                let actual = self.pos[i] != 0 && self.equity(a) < self.maintenance(a);
+                if cached != actual {
+                    return Err(format!("trader {a}: cached risk says {cached}, sums say {actual}"));
+                }
+            }
             if self.mark > 0 && self.equity(a) < 0 {
                 return Err(format!("trader {a} is worth {}", self.equity(a)));
             }
