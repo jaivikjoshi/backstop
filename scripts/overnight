@@ -4,9 +4,9 @@
   ./scripts/overnight              8 hours
   ./scripts/overnight --hours 2
 
-It uses 6 threads at low priority, in ten-minute chunks. If the Mac is unplugged and under 40% battery it
-waits for power. Every fourth chunk uses histories five times as long. It stops at the first failure, with
-the failing seed and the shortest commands that reproduce it in the log. Everything goes to runs/.
+It uses 6 threads at low priority, in ten-minute chunks, and keeps going on battery. Every fourth chunk uses
+histories five times as long. It stops at the first failure, with the failing seed and the shortest commands
+that reproduce it in the log. Everything goes to runs/.
 """
 import argparse, re, subprocess, sys, time
 from pathlib import Path
@@ -14,12 +14,6 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 SIM = ROOT / "target/sim/backstop-sim"
 COUNTS = ("runs", "commands", "fills", "liquidations", "adl", "crashes")
-
-
-def low_battery():
-    said = subprocess.run(["pmset", "-g", "batt"], capture_output=True, text=True).stdout
-    level = re.search(r"(\d+)%", said)
-    return "Battery Power" in said and level is not None and int(level[1]) < 40
 
 
 ask = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -44,15 +38,8 @@ say(f"{time.strftime('%H:%M')} commit {commit}, {args.hours:g} hours")
 end = time.time() + args.hours * 3600
 seeds = {2_000: args.first, 10_000: args.first}
 total = dict.fromkeys(COUNTS, 0)
-worked, chunk, waiting = 0.0, 0, False
+worked, chunk = 0.0, 0
 while (left := end - time.time()) > 1:
-    if low_battery():
-        if not waiting:
-            say(f"{time.strftime('%H:%M')} waiting for power")
-        waiting = True
-        time.sleep(min(60, left))
-        continue
-    waiting = False
     chunk += 1
     steps = 10_000 if chunk % 4 == 0 else 2_000
     began = time.time()
